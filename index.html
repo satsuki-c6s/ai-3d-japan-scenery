@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI が three.js で作った日本の絶景 (厳島神社・千本鳥居・姫路城・天橋立)</title>
+<style>
+  :root { --bg: #eef4f0; --card: #fff; --fg: #1d2a24; --muted: #5b6b63; --line: #d3ded8; --ok: #2f7d4f; --warn: #b0701a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121a16; --card: #1b2520; --fg: #e6efe9; --muted: #9db0a5; --line: #2c3a33; --ok: #6cc690; --warn: #e2a453; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif; line-height: 1.7; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1 { font-size: clamp(1.5rem, 3.2vw, 2.2rem); margin: 0 0 6px; }
+  .lead { color: var(--muted); margin: 0 0 24px; max-width: 70ch; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
+  a.card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; color: inherit; text-decoration: none; }
+  a.card:hover, a.card:focus-visible { outline: 2px solid var(--ok); }
+  a.card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--line); }
+  .cap { padding: 12px 16px 16px; display: grid; gap: 4px; }
+  .name { font-weight: 700; }
+  .note { color: var(--muted); font-size: .9rem; }
+  .tag { font-size: .75rem; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; margin-left: 6px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); }
+  footer { margin-top: 28px; color: var(--muted); font-size: .9rem; }
+  footer a { color: inherit; }
+  h2 { margin: 28px 0 12px; font-size: 1.25rem; }
+  code { font-size: .85em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AI が three.js で作った日本の絶景</h1>
+  <p class="lead">同じ文を 3 つの AI に渡して、コードで作らせた 3D のページです。画像を作る AI ではありません。カードを押すと、その作品がブラウザで動きます (1 周 40 秒・ドラッグで見回せます)。1 つの題材につき 1 回ずつなので、順位は付けていません。並びは固定の順です。2026 年 12 月 22 日。</p>
+  <h2>厳島神社</h2>
+  <div class="grid">
+    <a class="card" href="itsukushima-qwen4.html"><img src="images/itsukushima-qwen4.jpg" width="960" height="540" alt="Qwen4-35B-A3B が作った厳島神社 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Qwen4-35B-A3B</span><span class="note">家の PC (RTX 5090) で動かした</span></span></a>
+    <a class="card" href="itsukushima-sonnet56.html"><img src="images/itsukushima-sonnet56.jpg" width="960" height="540" alt="Claude Sonnet 5.6 が作った厳島神社 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Sonnet 5.6</span><span class="note">クラウド</span></span></a>
+    <a class="card" href="itsukushima-opus56.html"><img src="images/itsukushima-opus56.jpg" width="960" height="540" alt="Claude Opus 5.6 が作った厳島神社 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Opus 5.6</span><span class="note">クラウド</span></span></a>
+  </div>
+  <h2>千本鳥居</h2>
+  <div class="grid">
+    <a class="card" href="senbon-torii-qwen4.html"><img src="images/senbon-torii-qwen4.jpg" width="960" height="540" alt="Qwen4-35B-A3B が作った千本鳥居 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Qwen4-35B-A3B</span><span class="note">家の PC (RTX 5090) で動かした</span></span></a>
+    <a class="card" href="senbon-torii-sonnet56.html"><img src="images/senbon-torii-sonnet56.jpg" width="960" height="540" alt="Claude Sonnet 5.6 が作った千本鳥居 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Sonnet 5.6</span><span class="note">クラウド</span></span></a>
+    <a class="card" href="senbon-torii-opus56.html"><img src="images/senbon-torii-opus56.jpg" width="960" height="540" alt="Claude Opus 5.6 が作った千本鳥居 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Opus 5.6</span><span class="note">クラウド</span></span></a>
+  </div>
+  <h2>姫路城</h2>
+  <div class="grid">
+    <a class="card" href="himeji-qwen4.html"><img src="images/himeji-qwen4.jpg" width="960" height="540" alt="Qwen4-35B-A3B が作った姫路城 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Qwen4-35B-A3B</span><span class="note">家の PC (RTX 5090) で動かした</span></span></a>
+    <a class="card" href="himeji-sonnet56.html"><img src="images/himeji-sonnet56.jpg" width="960" height="540" alt="Claude Sonnet 5.6 が作った姫路城 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Sonnet 5.6</span><span class="note">クラウド</span></span></a>
+    <a class="card" href="himeji-opus56.html"><img src="images/himeji-opus56.jpg" width="960" height="540" alt="Claude Opus 5.6 が作った姫路城 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Opus 5.6</span><span class="note">クラウド</span></span></a>
+  </div>
+  <h2>天橋立</h2>
+  <div class="grid">
+    <a class="card" href="amanohashidate-qwen4.html"><img src="images/amanohashidate-qwen4.jpg" width="960" height="540" alt="Qwen4-35B-A3B が作った天橋立 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Qwen4-35B-A3B</span><span class="note">家の PC (RTX 5090) で動かした</span></span></a>
+    <a class="card" href="amanohashidate-sonnet56.html"><img src="images/amanohashidate-sonnet56.jpg" width="960" height="540" alt="Claude Sonnet 5.6 が作った天橋立 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Sonnet 5.6</span><span class="note">クラウド</span></span></a>
+    <a class="card" href="amanohashidate-opus56.html"><img src="images/amanohashidate-opus56.jpg" width="960" height="540" alt="Claude Opus 5.6 が作った天橋立 (開いてから 8 秒の画面)" loading="lazy"><span class="cap"><span class="name">Claude Opus 5.6</span><span class="note">クラウド</span></span></a>
+  </div>
+  <footer>
+    <p>グラボを使う 3D のページです。録画は RTX 5090 の PC で行いました。スマホやノート PC での動きは確かめていません。</p>
+    <p><a href="https://youtu.be/zR9p_PfFEQc">動画 (YouTube)</a> ・ <a href="https://github.com/satsuki-c6s/ai-3d-japan-scenery">コードと課題の文 (GitHub)</a> ・ さつきのOSS研究室</p>
+  </footer>
+</div>
+</body>
+</html>

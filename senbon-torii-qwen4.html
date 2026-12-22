@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>伏見稲荷 千本鳥居</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;}
+  #app{position:fixed;inset:0;}
+  canvas{display:block;touch-action:none;}
+  #fade{position:fixed;inset:0;background:#000;pointer-events:none;opacity:1;z-index:3;}
+  #hint{position:fixed;left:0;right:0;bottom:14px;text-align:center;
+    color:rgba(255,255,255,.75);font:12px/1.5 sans-serif;letter-spacing:.08em;
+    pointer-events:none;z-index:2;text-shadow:0 1px 3px rgba(0,0,0,.7);}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hint">ドラッグ / タッチで視点操作 ・ 5 秒待つと自動カメラに戻ります</div>
+<div id="fade"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ============ 基本 ============ */
+const app = document.getElementById('app');
+const fadeEl = document.getElementById('fade');
+const hintEl = document.getElementById('hint');
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xd3ddc6, 0.016);
+
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth/window.innerHeight, 0.1, 1200);
+
+/* ============ 小物ユーティリティ ============ */
+let seed = 20240501;
+function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+function rr(a,b){ return a + rnd() * (b - a); }
+const lerp = (a,b,u)=>a+(b-a)*u;
+const clamp = (x,a,b)=>Math.min(b,Math.max(a,x));
+const sstep = (a,b,x)=>{ const u = clamp((x-a)/(b-a),0,1); return u*u*(3-2*u); };
+function vnoise(x,y){ return Math.sin(x*1.7+Math.cos(y*2.3))*Math.sin(y*1.31+Math.sin(x*0.73)*2.0); }
+
+function canvasTex(size, fn){
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  fn(g, size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+function radialTex(size, inner, outer){
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(size/2,size/2,0,size/2,size/2,size/2);
+  gr.addColorStop(0, inner); gr.addColorStop(1, outer);
+  g.fillStyle = gr; g.fillRect(0,0,size,size);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/* ============ テクスチャ（すべて手続き生成） ============ */
+const mossTex = canvasTex(256,(g,s)=>{
+  g.fillStyle = '#4d6b34'; g.fillRect(0,0,s,s);
+  for(let i=0;i<900;i++){
+    const x=Math.random()*s, y=Math.random()*s, r=1+Math.random()*5;
+    const gr=g.createRadialGradient(x,y,0,x,y,r);
+    gr.addColorStop(0, Math.random()<0.5 ? 'rgba(98,132,60,0.5)' : 'rgba(44,64,28,0.5)');
+    gr.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=gr; g.beginPath(); g.arc(x,y,r,0,7); g.fill();
+  }
+});
+const earthTex = canvasTex(128,(g,s)=>{
+  g.fillStyle = '#5c4a38'; g.fillRect(0,0,s,s);
+  for(let i=0;i<600;i++){
+    const v = 60 + (Math.random()*50|0);
+    g.fillStyle = `rgba(${v+20},${v},${v-18},${0.25+Math.random()*0.3})`;
+    const r = 0.6+Math.random()*2.4;
+    g.beginPath(); g.arc(Math.random()*s,Math.random()*s,r,0,7); g.fill();
+  }
+});
+const stoneTex = canvasTex(128,(g,s)=>{
+  g.fillStyle = '#9b988f'; g.fillRect(0,0,s,s);
+  for(let i=0;i<700;i++){
+    const v = 120 + (Math.random()*80|0);
+    g.fillStyle = `rgba(${v},${v},${Math.max(0,v-6)},${0.22+Math.random()*0.3})`;
+    const r = 0.5+Math.random()*2.5;
+    g.beginPath(); g.arc(Math.random()*s,Math.random()*s,r,0,7); g.fill();
+  }
+  for(let i=0;i<26;i++){
+    g.fillStyle = `rgba(90,120,60,${0.15+Math.random()*0.2})`;
+    const r = 1+Math.random()*4;
+    g.beginPath(); g.arc(Math.random()*s,Math.random()*s,r,0,7); g.fill();
+  }
+});
+const barkTex = canvasTex(128,(g,s)=>{
+  g.fillStyle = '#5d4632'; g.fillRect(0,0,s,s);
+  for(let i=0;i<60;i++){
+    const v = Math.random();
+    g.strokeStyle = `rgba(${30+v*40|0},${20+v*30|0},${12+v*20|0},${0.3+Math.random()*0.4})`;
+    g.lineWidth = 1+Math.random()*3;
+    const x = Math.random()*s;
+    g.beginPath(); g.moveTo(x,0);
+    g.bezierCurveTo(x+rr(-6,6),s*0.33, x+rr(-6,6),s*0.66, x+rr(-4,4),s);
+    g.stroke();
+  }
+});
+const vermTex = canvasTex(128,(g,s)=>{
+  g.fillStyle = '#d24a1a'; g.fillRect(0,0,s,s);
+  for(let i=0;i<80;i++){
+    const dark = Math.random()<0.5;
+    g.strokeStyle = dark ? `rgba(120,30,8,${0.15+Math.random()*0.25})`
+                         : `rgba(255,120,60,${0.1+Math.random()*0.2})`;
+    g.lineWidth = 1+Math.random()*2.5;
+    const x = Math.random()*s;
+    g.beginPath(); g.moveTo(x,0); g.lineTo(x+rr(-5,5),s); g.stroke();
+  }
+});
+const pillarTex = (function(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cf4a1c'; g.fillRect(0,0,128,512);
+  for(let i=0;i<70;i++){
+    const dark = Math.random()<0.5;
+    g.strokeStyle = dark ? `rgba(110,28,8,${0.12+Math.random()*0.22})`
+                         : `rgba(255,120,58,${0.08+Math.random()*0.18})`;
+    g.lineWidth = 1+Math.random()*2.5;
+    const x = Math.random()*128;
+    g.beginPath(); g.moveTo(x,0); g.lineTo(x+rr(-4,4),512); g.stroke();
+  }
+  const bg = g.createLinearGradient(0,330,0,405);
+  bg.addColorStop(0,'rgba(22,17,14,0)'); bg.addColorStop(1,'rgba(22,17,14,1)');
+  g.fillStyle = bg; g.fillRect(0,330,128,76);
+  g.fillStyle = '#16120f'; g.fillRect(0,404,128,108);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const shaftTex = (function(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+  const g = c.getContext('2d');
+  const hz = g.createLinearGradient(0,0,128,0);
+  hz.addColorStop(0,'rgba(255,244,214,0)');
+  hz.addColorStop(0.5,'rgba(255,244,214,1)');
+  hz.addColorStop(1,'rgba(255,244,214,0)');
+  g.fillStyle = hz; g.fillRect(0,0,128,256);
+  const v = g.createLinearGradient(0,0,0,256);
+  v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(0.25,'rgba(0,0,0,1)');
+  v.addColorStop(0.75,'rgba(0,0,0,1)'); v.addColorStop(1,'rgba(0,0,0,0)');
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = v; g.fillRect(0,0,128,256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const dappleTex = canvasTex(256,(g,s)=>{
+  for(let i=0;i<26;i++){
+    const x=Math.random()*s, y=Math.random()*s, r=8+Math.random()*30;
+    const gr=g.createRadialGradient(x,y,0,x,y,r);
+    gr.addColorStop(0,'rgba(255,246,220,0.9)');
+    gr.addColorStop(1,'rgba(255,246,220,0)');
+    g.fillStyle=gr; g.beginPath(); g.arc(x,y,r,0,7); g.fill();
+  }
+});
+const dustTex = radialTex(64,'rgba(255,240,215,1)','rgba(255,240,215,0)');
+
+/* ============ 素材 ============ */
+const matMoss  = new THREE.MeshStandardMaterial({ map:mossTex, roughness:1, side:THREE.DoubleSide });
+const matEarth = new THREE.MeshStandardMaterial({ map:earthTex, roughness:1, side:THREE.DoubleSide });
+const matStep  = new THREE.MeshStandardMaterial({ map:stoneTex, color:0xa8a294, roughness:0.95 });
+const matVerm  = new THREE.MeshStandardMaterial({ map:vermTex, roughness:0.72 });
+const matPillar= new THREE.MeshStandardMaterial({ map:pillarTex, roughness:0.78 });
+const matDark  = new THREE.MeshStandardMaterial({ color:0x241a14, roughness:0.85 });
+const matStone = new THREE.MeshStandardMaterial({ map:stoneTex, color:0xa9aaa0, roughness:0.95 });
+const matFox   = new THREE.MeshStandardMaterial({ map:stoneTex, color:0x8f928c, roughness:0.95 });
+const matBark  = new THREE.MeshStandardMaterial({ map:barkTex, roughness:1 });
+const matLeaf  = new THREE.MeshStandardMaterial({ color:0xffffff, roughness:1, flatShading:true });
+const matRock  = new THREE.MeshStandardMaterial({ color:0xffffff, roughness:1, flatShading:true });
+const windowMat= new THREE.MeshStandardMaterial({ color:0x2a1f14, emissive:0xffa640, emissiveIntensity:0 });
+
+/* ============ 山の道（曲線） ============ */
+const curve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3( 0.0, 0.0,  0.0),
+  new THREE.Vector3( 1.2, 0.35, 9.0),
+  new THREE.Vector3(-1.8, 0.95,18.0),
+  new THREE.Vector3(-4.8, 1.70,26.5),
+  new THREE.Vector3(-3.2, 2.50,36.0),
+  new THREE.Vector3( 1.2, 3.40,44.0),
+  new THREE.Vector3( 3.8, 4.40,53.0),
+  new THREE.Vector3( 2.4, 5.40,62.0),
+  new THREE.Vector3(-1.0, 6.30,71.0),
+  new THREE.Vector3(-2.6, 7.10,80.0),
+], false, 'catmullrom', 0.5);
+const CURVE_LEN = curve.getLength();
+
+const _p = new THREE.Vector3(), _t = new THREE.Vector3(), _n = new THREE.Vector3(),
+      _a = new THREE.Vector3(), _b = new THREE.Vector3();
+function pathP(s, out){ return out.copy(curve.getPointAt(clamp(s,0,1))); }
+function sideN(s, out){ curve.getTangentAt(clamp(s,0,1), _t); return out.set(-_t.z, 0, _t.x).normalize(); }
+function gOff(s, off){
+  const a = Math.abs(off);
+  let h = 0;
+  if(a > 1.9) h += Math.pow(a-1.9, 1.25) * 0.22;
+  const w = sstep(1.9, 5.5, a);
+  h += w * (0.35*vnoise(s*60, off*1.6) + 0.55*vnoise(s*17+9, off*0.55));
+  return h;
+}
+function groundP(s, off, out){
+  pathP(s, out); sideN(s, _n);
+  out.x += _n.x*off; out.z += _n.z*off; out.y += gOff(s, off) - 0.18;
+  return out;
+}
+function frameAt(s, dy){
+  const p = new THREE.Vector3(); pathP(s, p); p.y += (dy||0);
+  const t = new THREE.Vector3(); curve.getTangentAt(clamp(s,0,1), t);
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.atan2(t.x, t.z), 0));
+  return new THREE.Matrix4().compose(p, q, new THREE.Vector3(1,1,1));
+}
+
+/* ============ 空 ============ */
+const skyUni = {
+  cTop:{ value:new THREE.Color(0x7fb2d9) },
+  cMid:{ value:new THREE.Color(0xd8e6d2) },
+  cBot:{ value:new THREE.Color(0xe9ecd9) },
+};
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(700, 24, 15),
+  new THREE.ShaderMaterial({
+    uniforms: skyUni,
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader:
+      'varying vec3 vP; uniform vec3 cTop; uniform vec3 cMid; uniform vec3 cBot;' +
+      'void main(){ float h = vP.y;' +
+      'vec3 c = h > 0.0 ? mix(cMid, cTop, pow(h, 0.6)) : mix(cMid, cBot, clamp(-h*3.0, 0.0, 1.0));' +
+      'gl_FragColor = vec4(c, 1.0); }',
+    side: THREE.BackSide,
+    depthWrite: false,
+  })
+);
+scene.add(sky);
+
+/* ============ 光 ============ */
+const hemi = new THREE.HemisphereLight(0xcfe0c8, 0x55604a, 0.95);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0da, 3.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -30; sun.shadow.camera.right = 30;
+sun.shadow.camera.top = 30;   sun.shadow.camera.bottom = -30;
+sun.shadow.camera.near = 5;   sun.shadow.camera.far = 160;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun); scene.add(sun.target);
+
+const dayDir = new THREE.Vector3(0.35, 0.85, 0.40).normalize();
+const duskDir= new THREE.Vector3(0.72, 0.28, 0.30).normalize();
+const sunDirNow = new THREE.Vector3();
+const C = {
+  daySun:new THREE.Color(0xfff0da), duskSun:new THREE.Color(0xff8a3f),
+  dayHS:new THREE.Color(0xcfe0c8), duskHS:new THREE.Color(0x6a5570),
+  dayHG:new THREE.Color(0x55604a), duskHG:new THREE.Color(0x3a2c26),
+  dayFog:new THREE.Color(0xd3ddc6), duskFog:new THREE.Color(0x92593f),
+  dayTop:new THREE.Color(0x7fb2d9), duskTop:new THREE.Color(0x2c2f55),
+  dayMid:new THREE.Color(0xd8e6d2), duskMid:new THREE.Color(0xc96a3e),
+  dayBot:new THREE.Color(0xe9ecd9), duskBot:new THREE.Color(0xf0a35e),
+};
+
+/* ============ 地面（道に沿った帯） ============ */
+function buildRibbon(cols, yDrop, mat){
+  const rows = 170, nc = cols.length;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array((rows+1)*nc*3);
+  const uv  = new Float32Array((rows+1)*nc*2);
+  const idx = [];
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for(let r=0;r<=rows;r++){
+    const s = r/rows;
+    pathP(s, p); sideN(s, n);
+    for(let c=0;c<nc;c++){
+      const off = cols[c], i = r*nc+c;
+      pos[i*3  ] = p.x + n.x*off;
+      pos[i*3+1] = p.y + gOff(s, off) + yDrop;
+      pos[i*3+2] = p.z + n.z*off;
+      uv[i*2]   = off*0.35;
+      uv[i*2+1] = s*CURVE_LEN*0.35;
+    }
+  }
+  for(let r=0;r<rows;r++) for(let c=0;c<nc-1;c++){
+    const a=r*nc+c, b=a+1, d=a+nc, e2=d+1;
+    idx.push(a,b,d, b,e2,d);
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv,2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat);
+  m.receiveShadow = true;
+  scene.add(m);
+}
+buildRibbon([-60,-42,-30,-21,-14,-9,-5.5,-3.2,-1.9,0,1.9,3.2,5.5,9,14,21,30,42,60], -0.22, matMoss);
+buildRibbon([-1.9,-0.95,0,0.95,1.9], -0.10, matEarth);
+
+/* ============ 石段 ============ */
+const stepS = [];
+{ const ds = 0.42/CURVE_LEN; for(let s=0.004; s<=0.988; s+=ds) stepS.push(s); }
+const gStep = new THREE.BoxGeometry(3.0, 0.18, 0.52);
+const stepIM = new THREE.InstancedMesh(gStep, matStep, stepS.length);
+stepS.forEach((s,i)=> stepIM.setMatrixAt(i, frameAt(s, -0.08)));
+stepIM.castShadow = true; stepIM.receiveShadow = true; stepIM.frustumCulled = false;
+scene.add(stepIM);
+
+/* ============ 鳥居 ============ */
+const gT = {
+  pillar: (()=>{ const g = new THREE.CylinderGeometry(0.16, 0.20, 4.3, 10); g.translate(0, 2.15, 0); return g; })(),
+  nuki:    new THREE.BoxGeometry(4.1, 0.26, 0.18),
+  gaku:    new THREE.BoxGeometry(0.46, 0.70, 0.10),
+  shimaki: new THREE.BoxGeometry(3.7, 0.18, 0.30),
+  kasagi:  new THREE.BoxGeometry(4.7, 0.24, 0.36),
+};
+const toriiDef = [
+  { geo:gT.pillar,  mat:matPillar, offs:[[-1.7,0,0],[1.7,0,0]] },
+  { geo:gT.nuki,    mat:matVerm,   offs:[[0,3.05,0]] },
+  { geo:gT.gaku,    mat:matDark,   offs:[[0,3.62,0]] },
+  { geo:gT.shimaki, mat:matVerm,   offs:[[0,4.24,0]] },
+  { geo:gT.kasagi,  mat:matVerm,   offs:[[0,4.47,0]] },
+];
+const toriiS = [];
+{ const ds = 1.3/CURVE_LEN;  for(let s=0.11; s<=0.86; s+=ds) toriiS.push(s);
+  const ds2 = ds*2.4;        for(let s=0.895; s<=0.975; s+=ds2) toriiS.push(s); }
+const toriiBase = toriiS.map(s => frameAt(s, -0.05));
+{
+  const locM = new THREE.Matrix4(), tmpM = new THREE.Matrix4();
+  for(const d of toriiDef){
+    const im = new THREE.InstancedMesh(d.geo, d.mat, toriiBase.length * d.offs.length);
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    let i = 0;
+    for(let k=0;k<toriiBase.length;k++){
+      for(const o of d.offs){
+        locM.makeTranslation(o[0], o[1], o[2]);
+        tmpM.multiplyMatrices(toriiBase[k], locM);
+        im.setMatrixAt(i++, tmpM);
+      }
+    }
+    scene.add(im);
+  }
+}
+/* 入口の大鳥居 */
+{
+  const g = new THREE.Group();
+  const p = new THREE.Vector3(); pathP(0.055, p); p.y -= 0.1;
+  curve.getTangentAt(0.055, _t);
+  g.position.copy(p);
+  g.rotation.y = Math.atan2(_t.x, _t.z);
+  g.scale.setScalar(1.3);
+  for(const d of toriiDef) for(const o of d.offs){
+    const m = new THREE.Mesh(d.geo, d.mat);
+    m.position.set(o[0], o[1], o[2]);
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
+  }
+  scene.add(g);
+}
+
+/* ============ 石灯籠 ============ */
+const LG = {
+  base : new THREE.CylinderGeometry(0.30, 0.38, 0.22, 8),
+  post : new THREE.CylinderGeometry(0.10, 0.12, 0.62, 8),
+  mid  : new THREE.CylinderGeometry(0.26, 0.20, 0.10, 8),
+  box  : new THREE.BoxGeometry(0.40, 0.34, 0.40),
+  win  : new THREE.PlaneGeometry(0.20, 0.24),
+  roof : new THREE.CylinderGeometry(0.06, 0.42, 0.26, 6),
+  jewel: new THREE.SphereGeometry(0.07, 8, 6),
+};
+const lanternLights = [];
+function makeLantern(s, off, withLight){
+  const p = new THREE.Vector3(); groundP(s, off, p);
+  const g = new THREE.Group();
+  g.position.copy(p); g.position.y -= 0.05;
+  curve.getTangentAt(clamp(s,0,1), _t);
+  g.rotation.y = Math.atan2(_t.x, _t.z);
+  const add = (geo, y) => {
+    const m = new THREE.Mesh(geo, matStone);
+    m.position.y = y; m.castShadow = m.receiveShadow = true;
+    g.add(m); return m;
+  };
+  add(LG.base, 0.11); add(LG.post, 0.53); add(LG.mid, 0.89); add(LG.box, 1.11);
+  for(let i=0;i<4;i++){
+    const w = new THREE.Mesh(LG.win, windowMat);
+    const a2 = i * Math.PI/2;
+    w.position.set(Math.sin(a2)*0.21, 1.11, Math.cos(a2)*0.21);
+    w.rotation.y = a2;
+    g.add(w);
+  }
+  add(LG.roof, 1.42).rotation.y = Math.PI/6;
+  add(LG.jewel, 1.60);
+  g.scale.setScalar(1.15);
+  scene.add(g);
+  if(withLight){
+    const pl = new THREE.PointLight(0xffa040, 0, 9, 2);
+    pl.position.set(0, 1.3, 0);
+    g.add(pl); lanternLights.push(pl);
+  }
+}
+[[0.10,-2.4,true],[0.10,2.4,false],
+ [0.22, 2.3,false],[0.36,-2.3,true],
+ [0.50, 2.3,false],[0.64,-2.3,false],
+ [0.78, 2.3,true ],[0.90,-2.5,false],[0.93,2.6,true]
+].forEach(d => makeLantern(d[0], d[1], d[2]));
+
+/* ============ 狐の石像 ============ */
+const FG = {
+  ped : new THREE.BoxGeometry(1.0, 0.30, 0.8),
+  body: new THREE.CapsuleGeometry(0.20, 0.40, 4, 8),
+  leg : new THREE.CylinderGeometry(0.045, 0.05, 0.50, 6),
+  head: new THREE.SphereGeometry(0.17, 10, 8),
+  snout:new THREE.ConeGeometry(0.07, 0.26, 8),
+  ear : new THREE.ConeGeometry(0.06, 0.20, 6),
+  tail: new THREE.CapsuleGeometry(0.09, 0.40, 4, 8),
+};
+function makeFox(s, off, faceBack){
+  const g = new THREE.Group();
+  const m = (geo, x, y, z, rx, ry, rz) => {
+    const mm = new THREE.Mesh(geo, matFox);
+    mm.position.set(x, y, z);
+    mm.rotation.set(rx||0, ry||0, rz||0);
+    mm.castShadow = mm.receiveShadow = true;
+    g.add(mm);
+  };
+  m(FG.ped, 0, 0.15, 0);
+  m(FG.body, 0, 0.68, -0.06, 0.30);
+  m(FG.leg, -0.10, 0.42, 0.16);
+  m(FG.leg,  0.10, 0.42, 0.16);
+  m(FG.head, 0, 1.05, 0.08);
+  m(FG.snout, 0, 1.00, 0.30, 1.45);
+  m(FG.ear, -0.09, 1.24, 0.02, 0, 0,  0.18);
+  m(FG.ear,  0.09, 1.24, 0.02, 0, 0, -0.18);
+  m(FG.tail, 0, 0.50, -0.34, -2.5);
+  const p = new THREE.Vector3(); groundP(s, off, p);
+  g.position.copy(p); g.position.y -= 0.05;
+  curve.getTangentAt(clamp(s,0,1), _t);
+  g.rotation.y = Math.atan2(_t.x, _t.z) + (faceBack ? Math.PI : 0);
+  g.scale.setScalar(1.1);
+  scene.add(g);
+}
+makeFox(0.075, -2.5, true);
+makeFox(0.075,  2.5, true);
+makeFox(0.460, -2.2, false);
+
+/* ============ 森：幹 ============ */
+const trunkList = [];
+for(let i=0;i<120;i++){
+  const s = rr(0.005, 0.995);
+  const sign = rnd()<0.5 ? -1 : 1;
+  const off = sign * rr(4.8, 26);
+  if(s > 0.83 && Math.abs(off) < 18) continue; /* 見晴らしの空地 */
+  const p = new THREE.Vector3(); groundP(s, off, p);
+  trunkList.push({ p, h: rr(6, 12.5), r: rr(0.35, 0.8) });
+}
+const gTrunk = new THREE.CylinderGeometry(0.35, 0.62, 1, 7); gTrunk.translate(0, 0.5, 0);
+const trunkIM = new THREE.InstancedMesh(gTrunk, matBark, trunkList.length);
+trunkIM.castShadow = true; trunkIM.frustumCulled = false;
+{
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), m4 = new THREE.Matrix4(), sv = new THREE.Vector3();
+  trunkList.forEach((tr, i)=>{
+    e.set(0, rr(0, 6.28), rr(-0.05, 0.05)); q.setFromEuler(e);
+    sv.set(tr.r, tr.h, tr.r); m4.compose(tr.p, q, sv);
+    trunkIM.setMatrixAt(i, m4);
+  });
+}
+scene.add(trunkIM);
+
+/* ============ 森：葉 ============ */
+function jitterGeo(geo, amp){
+  const pa = geo.attributes.position, v = new THREE.Vector3();
+  for(let i=0;i<pa.count;i++){
+    v.fromBufferAttribute(pa, i);
+    const k = 1 + (vnoise(v.x*3.1, v.y*2.7) + vnoise(v.z*2.3, v.x*1.9)) * amp;
+    v.multiplyScalar(k);
+    pa.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+}
+const gLeaf = new THREE.IcosahedronGeometry(1, 1);
+jitterGeo(gLeaf, 0.16);
+const leafList = [];
+trunkList.forEach(tr=>{
+  const nb = 2 + Math.floor(rnd()*2);
+  for(let k=0;k<nb;k++){
+    leafList.push({
+      p: new THREE.Vector3(tr.p.x+rr(-1.6,1.6), tr.p.y+tr.h*rr(0.82,1.05), tr.p.z+rr(-1.6,1.6)),
+      r: rr(1.5, 2.8),
+    });
+  }
+});
+for(let i=0;i<26;i++){ /* 道の头上を覆い、木もれ日を作る葉 */
+  const s = rr(0.10, 0.90), sign = rnd()<0.5 ? -1 : 1;
+  pathP(s, _p); sideN(s, _n);
+  leafList.push({
+    p: new THREE.Vector3(_p.x + _n.x*sign*rr(2,5), _p.y + rr(7.5,10.5), _p.z + _n.z*sign*rr(2,5)),
+    r: rr(1.6, 3.0),
+  });
+}
+const leafIM = new THREE.InstancedMesh(gLeaf, matLeaf, leafList.length);
+leafIM.castShadow = true; leafIM.frustumCulled = false;
+{
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), m4 = new THREE.Matrix4(),
+        sv = new THREE.Vector3(), col = new THREE.Color();
+  leafList.forEach((L, i)=>{
+    e.set(rr(0,3), rr(0,6.28), rr(0,3)); q.setFromEuler(e);
+    sv.set(L.r, L.r*rr(0.6,0.8), L.r);
+    m4.compose(L.p, q, sv); leafIM.setMatrixAt(i, m4);
+    col.setHSL(rr(0.24,0.36), rr(0.40,0.55), rr(0.28,0.42));
+    leafIM.setColorAt(i, col);
+  });
+  leafIM.instanceColor.needsUpdate = true;
+}
+scene.add(leafIM);
+
+/* 下草 */
+const bushList = [];
+for(let i=0;i<220;i++){
+  const s = rr(0,1), sign = rnd()<0.5 ? -1 : 1, off = sign*rr(2.1,7);
+  const p = new THREE.Vector3(); groundP(s, off, p); p.y += rr(0.05, 0.25);
+  bushList.push({ p, r: rr(0.25, 0.6) });
+}
+const bushIM = new THREE.InstancedMesh(gLeaf, matLeaf, bushList.length);
+bushIM.castShadow = true; bushIM.frustumCulled = false;
+{
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), m4 = new THREE.Matrix4(),
+        sv = new THREE.Vector3(), col = new THREE.Color();
+  bushList.forEach((L, i)=>{
+    e.set(rr(0,3), rr(0,6.28), rr(0,3)); q.setFromEuler(e);
+    sv.set(L.r, L.r*0.7, L.r);
+    m4.compose(L.p, q, sv); bushIM.setMatrixAt(i, m4);
+    col.setHSL(rr(0.26,0.34), rr(0.4,0.5), rr(0.18,0.28));
+    bushIM.setColorAt(i, col);
+  });
+  bushIM.instanceColor.needsUpdate = true;
+}
+scene.add(bushIM);
+
+/* 岩 */
+const gRock = new THREE.DodecahedronGeometry(1, 0);
+jitterGeo(gRock, 0.12);
+const rockList = [];
+for(let i=0;i<55;i++){
+  const s = rr(0.005,0.995), sign = rnd()<0.5 ? -1 : 1, off = sign*rr(2.3,20);
+  const p = new THREE.Vector3(); groundP(s, off, p);
+  rockList.push({ p, r: rr(0.15, 0.7) });
+}
+const rockIM = new THREE.InstancedMesh(gRock, matRock, rockList.length);
+rockIM.castShadow = true; rockIM.receiveShadow = true; rockIM.frustumCulled = false;
+{
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), m4 = new THREE.Matrix4(),
+        sv = new THREE.Vector3(), col = new THREE.Color();
+  rockList.forEach((L, i)=>{
+    e.set(rr(0,3), rr(0,6.28), rr(0,3)); q.setFromEuler(e);
+    sv.set(L.r, L.r*0.7, L.r);
+    m4.compose(L.p, q, sv); rockIM.setMatrixAt(i, m4);
+    const v = rr(0.55, 0.8);
+    col.setRGB(v*0.62, v*0.64, v*0.60);
+    rockIM.setColorAt(i, col);
+  });
+  rockIM.instanceColor.needsUpdate = true;
+}
+scene.add(rockIM);
+
+/* ============ 光の筋（木もれ日の演出） ============ */
+const shaftMat = new THREE.MeshBasicMaterial({
+  map: shaftTex, transparent: true, opacity: 0.12,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+  fog: false, side: THREE.DoubleSide, color: 0xffe8c0,
+});
+const gShaft = new THREE.PlaneGeometry(3, 9);
+const shafts = [];
+for(let i=0;i<9;i++){
+  const s = 0.14 + i*0.08;
+  const p = new THREE.Vector3(); pathP(s, p);
+  const m = new THREE.Mesh(gShaft, shaftMat);
+  m.position.set(p.x + rr(-0.8,0.8), p.y + 3.8, p.z + rr(-0.8,0.8));
+  m.rotation.z = rr(-0.12, 0.12);
+  m.renderOrder = 6;
+  scene.add(m); shafts.push(m);
+}
+
+/* ============ 地面の木漏れ日 ============ */
+const dappleMat = new THREE.MeshBasicMaterial({
+  map: dappleTex, transparent: true, opacity: 0.20,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+  fog: false, color: 0xffedc8,
+});
+const gDapple = new THREE.PlaneGeometry(4, 4);
+for(let i=0;i<12;i++){
+  const s = 0.07 + i*0.075;
+  const p = new THREE.Vector3(); pathP(s, p);
+  const m = new THREE.Mesh(gDapple, dappleMat);
+  m.position.set(p.x + rr(-0.8,0.8), p.y + 0.08, p.z + rr(-0.8,0.8));
+  m.rotation.x = -Math.PI/2;
+  m.rotation.z = rr(0, 6.28);
+  m.renderOrder = 5;
+  scene.add(m);
+}
+
+/* ============ 空気中の塵 ============ */
+const DUST_N = 420;
+const dustGeo = new THREE.BufferGeometry();
+const dpos = new Float32Array(DUST_N*3);
+const dvel = new Float32Array(DUST_N*3);
+for(let i=0;i<DUST_N;i++){
+  dpos[i*3]   = rr(-12,12);
+  dpos[i*3+1] = rr(0,8);
+  dpos[i*3+2] = rr(-12,12);
+  dvel[i*3]   = rr(-0.05,0.05);
+  dvel[i*3+1] = rr(-0.06,0.02);
+  dvel[i*3+2] = rr(-0.05,0.05);
+}
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
+const dustMat = new THREE.PointsMaterial({
+  map: dustTex, size: 0.07, transparent: true, opacity: 0.5,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+  sizeAttenuation: true, color: 0xffe9c9, fog: false,
+});
+const dust = new THREE.Points(dustGeo, dustMat);
+dust.frustumCulled = false;
+dust.renderOrder = 7;
+scene.add(dust);
+
+/* ============ 入力（ドラッグ / タッチ） ============ */
+let yaw = 0, pitch = 0, lastInput = -10;
+let dragId = null, lastX = 0, lastY = 0;
+const el = renderer.domElement;
+el.addEventListener('pointerdown', e=>{
+  dragId = e.pointerId; lastX = e.clientX; lastY = e.clientY; lastInput = elapsed;
+});
+window.addEventListener('pointermove', e=>{
+  if(e.pointerId !== dragId) return;
+  yaw   = clamp(yaw   - (e.clientX - lastX) * 0.0032, -1.3, 1.3);
+  pitch = clamp(pitch - (e.clientY - lastY) * 0.0032, -0.6, 0.6);
+  lastX = e.clientX; lastY = e.clientY; lastInput = elapsed;
+});
+function endDrag(e){ if(e.pointerId === dragId){ dragId = null; lastInput = elapsed; } }
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ============ メインループ ============ */
+const clock = new THREE.Clock();
+let elapsed = 0;
+
+function frame(){
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+  const t = elapsed % 40;
+
+  if(elapsed - lastInput > 5){
+    const k = Math.exp(-dt * 1.4);
+    yaw *= k; pitch *= k;
+  }
+
+  /* --- カメラの脚本（40 秒 1 周） --- */
+  let sCam, vLift = 0, vLook = 0, bobW = 0;
+  if(t < 12){
+    sCam = lerp(0.02, 0.14, sstep(0, 12, t));
+  }else if(t < 28){
+    const u = (t - 12) / 16;
+    sCam = lerp(0.14, 0.86, u * 0.9 + sstep(0, 1, u) * 0.1);
+    bobW = sstep(12, 13.5, t) * (1 - sstep(26.5, 28, t));
+  }else{
+    const u = clamp((t - 28) / 12, 0, 1);
+    sCam = lerp(0.86, 0.90, sstep(0, 1, u));
+    vLift = sstep(28.5, 36, t);
+    vLook = sstep(29, 36.5, t);
+  }
+  pathP(sCam, _p);
+  const bob = Math.sin(elapsed * 5.3) * 0.04 * bobW;
+  camera.position.set(_p.x, _p.y + 1.62 + bob, _p.z);
+  if(vLift > 0){
+    sideN(sCam, _n);
+    const sl = vLift * (10.5 + vLift * 3);
+    camera.position.x += _n.x * sl;
+    camera.position.z += _n.z * sl;
+    camera.position.y += 14 * vLift + vLift * vLift * 2.5;
+  }
+  pathP(Math.min(sCam + 0.045, 1), _a);
+  let tx = _a.x, ty = _a.y + 1.3, tz = _a.z;
+  if(vLook > 0){
+    pathP(0.6, _b);
+    tx = lerp(tx, _b.x, vLook);
+    ty = lerp(ty, _b.y + 3.5, vLook);
+    tz = lerp(tz, _b.z, vLook);
+  }
+  camera.lookAt(tx, ty, tz);
+  camera.rotateY(yaw);
+  camera.rotateX(pitch);
+
+  /* --- 夕暮れ --- */
+  const d = sstep(29, 37, t);
+  sunDirNow.lerpVectors(dayDir, duskDir, d).normalize();
+  sun.position.copy(camera.position).addScaledVector(sunDirNow, 70);
+  sun.target.position.copy(camera.position);
+  sun.color.lerpColors(C.daySun, C.duskSun, d);
+  sun.intensity = lerp(3.2, 1.5, d);
+  hemi.intensity = lerp(0.95, 0.4, d);
+  hemi.color.lerpColors(C.dayHS, C.duskHS, d);
+  hemi.groundColor.lerpColors(C.dayHG, C.duskHG, d);
+  scene.fog.color.lerpColors(C.dayFog, C.duskFog, d);
+  scene.fog.density = lerp(0.016, 0.013, d);
+  skyUni.cTop.value.lerpColors(C.dayTop, C.duskTop, d);
+  skyUni.cMid.value.lerpColors(C.dayMid, C.duskMid, d);
+  skyUni.cBot.value.lerpColors(C.dayBot, C.duskBot, d);
+  sky.position.copy(camera.position);
+  windowMat.emissiveIntensity = d * 2.8;
+  for(let i=0;i<lanternLights.length;i++) lanternLights[i].intensity = d * 16;
+  shaftMat.opacity = 0.12 * (1 - d) * (0.7 + 0.3 * Math.sin(elapsed * 0.6));
+  dappleMat.opacity = 0.20 * (1 - d * 0.85);
+  dustMat.opacity = 0.5 * (1 - d * 0.5);
+
+  /* --- 光の筋は常にカメラ方向を向く --- */
+  for(let i=0;i<shafts.length;i++){
+    const m = shafts[i];
+    m.rotation.y = Math.atan2(camera.position.x - m.position.x, camera.position.z - m.position.z);
+  }
+
+  /* --- 塵の更新（カメラ surroundings に折り返し） --- */
+  const cp = camera.position;
+  for(let i=0;i<DUST_N;i++){
+    const i3 = i*3;
+    let x = dpos[i3]   + dvel[i3]  *dt;
+    let y = dpos[i3+1] + dvel[i3+1]*dt;
+    let z = dpos[i3+2] + dvel[i3+2]*dt;
+    let rx = x - cp.x; rx = ((rx + 12) % 24 + 24) % 24 - 12; x = cp.x + rx;
+    let ry = y - (cp.y - 2); ry = ((ry + 10) % 20 + 20) % 20 - 10; y = cp.y - 2 + ry;
+    let rz = z - cp.z; rz = ((rz + 12) % 24 + 24) % 24 - 12; z = cp.z + rz;
+    dpos[i3] = x; dpos[i3+1] = y; dpos[i3+2] = z;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+
+  /* --- ループのつなぎ（暗転）とヒント表示 --- */
+  let fo = 0;
+  if(t < 0.9) fo = 1 - t / 0.9;
+  else if(t > 39.0) fo = (t - 39.0) / 1.0;
+  fadeEl.style.opacity = fo.toFixed(3);
+  hintEl.style.opacity = elapsed < 10 ? String(clamp(0.7 - elapsed * 0.12, 0.18, 0.7)) : '0.18';
+
+  renderer.render(scene, camera);
+}
+frame();
+</script>
+</body>
+</html>

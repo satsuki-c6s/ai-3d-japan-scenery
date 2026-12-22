@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>厳島神社</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000}
+  canvas{display:block;touch-action:none}
+  #hint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);
+    color:rgba(255,255,255,.72);font:12px/1.5 system-ui,sans-serif;
+    background:rgba(0,0,0,.30);padding:6px 14px;border-radius:14px;
+    letter-spacing:.05em;pointer-events:none;transition:opacity 1.6s;white-space:nowrap}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="hint">ドラッグ / タッチで視点移動 ・ 5 秒離すと自動カメラに戻ります</div>
+<script type="module">
+import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+
+/* ============ 基本 ============ */
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xc97a4e, 140, 640);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 1600);
+
+const ss = (a,b,x)=>THREE.MathUtils.smoothstep(x,a,b);
+const clamp = THREE.MathUtils.clamp;
+
+/* ============ 手続テクスチャ ============ */
+function vermilionTexture(){
+  const c=document.createElement('canvas'); c.width=128; c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#c8431d'; g.fillRect(0,0,128,256);
+  for(let i=0;i<70;i++){
+    const x=Math.random()*128, w=1+Math.random()*3, a=0.04+Math.random()*0.12;
+    g.fillStyle='rgba(70,22,10,'+a.toFixed(3)+')';
+    g.fillRect(x, Math.random()*60, w, 256);
+  }
+  for(let i=0;i<40;i++){
+    const x=Math.random()*128, w=1+Math.random()*2, a=0.03+Math.random()*0.07;
+    g.fillStyle='rgba(255,150,90,'+a.toFixed(3)+')';
+    g.fillRect(x, Math.random()*120, w, 200);
+  }
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace;
+  return t;
+}
+function sandTexture(){
+  const c=document.createElement('canvas'); c.width=256; c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#b3a07c'; g.fillRect(0,0,256,256);
+  for(let i=0;i<2600;i++){
+    const a=0.04+Math.random()*0.10;
+    g.fillStyle=(Math.random()<0.5?'rgba(90,75,55,':'rgba(225,210,180,')+a.toFixed(3)+')';
+    const s=1+Math.random()*2;
+    g.fillRect(Math.random()*256, Math.random()*256, s, s);
+  }
+  for(let i=0;i<10;i++){
+    g.strokeStyle='rgba(95,80,60,0.10)'; g.lineWidth=3+Math.random()*4;
+    g.beginPath();
+    const y=Math.random()*256;
+    g.moveTo(0,y);
+    for(let x=0;x<=256;x+=32) g.lineTo(x, y+Math.sin(x*0.05+i)*6);
+    g.stroke();
+  }
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace;
+  t.repeat.set(14,6);
+  return t;
+}
+function glowTexture(){
+  const c=document.createElement('canvas'); c.width=128; c.height=128;
+  const g=c.getContext('2d');
+  const gr=g.createRadialGradient(64,64,0,64,64,64);
+  gr.addColorStop(0,'rgba(255,255,255,1)');
+  gr.addColorStop(0.25,'rgba(255,220,170,0.55)');
+  gr.addColorStop(0.6,'rgba(255,160,80,0.16)');
+  gr.addColorStop(1,'rgba(255,140,60,0)');
+  g.fillStyle=gr; g.fillRect(0,0,128,128);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  return t;
+}
+const texVerm=vermilionTexture(), texSand=sandTexture(), texGlow=glowTexture();
+
+/* ============ 共通マテリアル ============ */
+const vermMat  = new THREE.MeshStandardMaterial({ map:texVerm, color:'#e8613a', roughness:0.62, metalness:0.02 });
+const blackMat = new THREE.MeshStandardMaterial({ color:'#22262e', roughness:0.5, metalness:0.15 });
+const roofMat  = new THREE.MeshStandardMaterial({ color:'#2b3140', roughness:0.55, metalness:0.12 });
+const woodMat  = new THREE.MeshStandardMaterial({ color:'#57402e', roughness:0.9 });
+const stoneMat = new THREE.MeshStandardMaterial({ color:'#8a8578', roughness:0.95 });
+const wallMat  = new THREE.MeshStandardMaterial({ color:'#4a3322', roughness:0.85 });
+const hillMat  = new THREE.MeshStandardMaterial({ color:'#1b2f24', roughness:1, flatShading:true });
+const lanternMat = new THREE.MeshStandardMaterial({ color:'#332015', emissive:'#ff9a3c', emissiveIntensity:0, roughness:0.6 });
+const glowMat    = new THREE.MeshStandardMaterial({ color:'#3a2a1a', emissive:'#ffb347', emissiveIntensity:0, roughness:0.6 });
+const spriteMat  = new THREE.SpriteMaterial({ map:texGlow, color:'#ffa050', blending:THREE.AdditiveBlending, depthWrite:false, transparent:true, opacity:0 });
+
+/* ============ 空・星・月 ============ */
+const skyMat = new THREE.ShaderMaterial({
+  uniforms:{
+    uTop:{value:new THREE.Color('#31406f')},
+    uHorizon:{value:new THREE.Color('#f2914f')},
+    uGlow:{value:new THREE.Color('#ffb46e')},
+    uSunDir:{value:new THREE.Vector3(-0.35,0.14,-1).normalize()},
+    uGlowAmt:{value:1.0}
+  },
+  vertexShader:`
+    varying vec3 vWorld;
+    void main(){
+      vWorld=(modelMatrix*vec4(position,1.0)).xyz;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+    }`,
+  fragmentShader:`
+    uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uGlow;
+    uniform vec3 uSunDir; uniform float uGlowAmt;
+    varying vec3 vWorld;
+    void main(){
+      vec3 d=normalize(vWorld);
+      float h=max(d.y,0.0);
+      vec3 col=mix(uHorizon,uTop,pow(h,0.5));
+      float s=max(dot(d,normalize(uSunDir)),0.0);
+      col+=uGlow*uGlowAmt*(pow(s,300.0)*1.4+pow(s,32.0)*0.5+pow(s,6.0)*0.22);
+      col=mix(col,uHorizon*0.35,clamp(-d.y*4.0,0.0,1.0));
+      gl_FragColor=vec4(col,1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+  side:THREE.BackSide, depthWrite:false, fog:false
+});
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(700,32,20), skyMat));
+
+const starGeo=new THREE.BufferGeometry();
+{
+  const N=450, arr=new Float32Array(N*3), v=new THREE.Vector3();
+  let i=0;
+  while(i<N){
+    v.set(Math.random()*2-1, Math.random(), Math.random()*2-1);
+    if(v.lengthSq()>1 || v.y<0.12) continue;
+    v.normalize().multiplyScalar(640);
+    arr[i*3]=v.x; arr[i*3+1]=v.y; arr[i*3+2]=v.z; i++;
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(arr,3));
+}
+const starMat=new THREE.PointsMaterial({ color:'#cfd8ff', size:1.6, sizeAttenuation:false, transparent:true, opacity:0, fog:false, depthWrite:false });
+scene.add(new THREE.Points(starGeo, starMat));
+
+const moonDirV=new THREE.Vector3(0.42,0.40,-0.85).normalize();
+const moonMat=new THREE.MeshBasicMaterial({ color:'#e8eeff', transparent:true, opacity:0, fog:false });
+const moonMesh=new THREE.Mesh(new THREE.CircleGeometry(11,32), moonMat);
+moonMesh.position.copy(moonDirV).multiplyScalar(500);
+moonMesh.lookAt(0,0,0);
+scene.add(moonMesh);
+const moonGlowMat=new THREE.SpriteMaterial({ map:texGlow, color:'#c7d4f2', blending:THREE.AdditiveBlending, depthWrite:false, transparent:true, opacity:0 });
+const moonGlow=new THREE.Sprite(moonGlowMat);
+moonGlow.position.copy(moonMesh.position);
+moonGlow.scale.set(120,120,1);
+scene.add(moonGlow);
+
+/* ============ 地形 ============ */
+{
+  const g=new THREE.PlaneGeometry(1300,500,72,28);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i), y=p.getY(i);
+    const hgt=-0.15
+      +0.30*Math.sin(x*0.045)*Math.cos(y*0.06)
+      +0.14*Math.sin(x*0.12+2.0+Math.sin(y*0.1))
+      +0.06*Math.sin(y*0.8+Math.sin(x*0.2)*2.0);
+    p.setZ(i,hgt);
+  }
+  g.computeVertexNormals();
+  const sand=new THREE.Mesh(g,new THREE.MeshStandardMaterial({ map:texSand, roughness:1 }));
+  sand.rotation.x=-Math.PI/2;
+  sand.position.set(0,-1.95,-80);
+  scene.add(sand);
+}
+{
+  const land=new THREE.Mesh(new THREE.BoxGeometry(1200,4,240),
+    new THREE.MeshStandardMaterial({ color:'#24301f', roughness:1 }));
+  land.position.set(0,-1.6,-150);
+  scene.add(land);
+}
+function makeHill(r,h,seed,x,z){
+  const g=new THREE.ConeGeometry(r,h,40,5);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const px=p.getX(i), py=p.getY(i), pz=p.getZ(i);
+    const n=Math.sin(px*0.15+seed)*Math.cos(pz*0.13+seed*2)+0.5*Math.sin(px*0.31+pz*0.27+seed);
+    p.setX(i,px+n*2.2); p.setZ(i,pz+n*1.8); p.setY(i,py+n*0.8);
+  }
+  g.computeVertexNormals();
+  const m=new THREE.Mesh(g,hillMat);
+  m.position.set(x,-1,z);
+  scene.add(m);
+}
+makeHill(110,55,3.7,-15,-185);   /* 弥山 */
+makeHill(70,30,9.1,-115,-150);
+makeHill(80,34,5.3,125,-160);
+
+/* ============ 大鳥居 ============ */
+function bentBox(len,h,d,lift,segs){
+  const g=new THREE.BoxGeometry(len,h,d,segs,1,1);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const k=Math.abs(p.getX(i))/(len/2);
+    p.setY(i,p.getY(i)+lift*k*k*k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+{
+  const torii=new THREE.Group();
+  const pillarGeo=new THREE.CylinderGeometry(0.5,0.64,15.2,18);
+  const smallGeo=new THREE.CylinderGeometry(0.2,0.24,9,12);
+  for(const s of [-1,1]){
+    const p=new THREE.Mesh(pillarGeo,vermMat);
+    p.position.set(s*6.4,3.5,0);
+    p.rotation.z=s*0.018;
+    torii.add(p);
+    for(const z of [-1.5,1.5]){
+      const sp=new THREE.Mesh(smallGeo,vermMat);
+      sp.position.set(s*6.4,0.3,z);
+      torii.add(sp);
+    }
+  }
+  const nuki=new THREE.Mesh(new THREE.BoxGeometry(17.2,0.6,0.45),vermMat);
+  nuki.position.y=8.7; torii.add(nuki);
+  const gaku=new THREE.Mesh(new THREE.BoxGeometry(0.55,2.3,0.4),vermMat);
+  gaku.position.y=10.15; torii.add(gaku);
+  const plaque=new THREE.Mesh(new THREE.BoxGeometry(1.0,1.5,0.12),blackMat);
+  plaque.position.set(0,10.2,0.28); torii.add(plaque);
+  const shima=new THREE.Mesh(new THREE.BoxGeometry(15.8,0.55,0.55),vermMat);
+  shima.position.y=11.35; torii.add(shima);
+  const kasagi=new THREE.Mesh(bentBox(18.0,0.55,0.8,0.75,40),vermMat);
+  kasagi.position.y=11.95; torii.add(kasagi);
+  const cap=new THREE.Mesh(bentBox(18.4,0.2,0.95,0.78,40),blackMat);
+  cap.position.y=12.32; torii.add(cap);
+  torii.position.set(0,0,28);
+  scene.add(torii);
+}
+
+/* ============ 回廊 ============ */
+function makeCorridor(len){
+  const grp=new THREE.Group();
+  const deck=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.22,len),woodMat);
+  deck.position.y=1.55; grp.add(deck);
+  for(const s of [-1,1]){
+    const r1=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.1,len),vermMat);
+    r1.position.set(s*1.2,2.45,0); grp.add(r1);
+    const r2=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.1,len),vermMat);
+    r2.position.set(s*1.2,1.95,0); grp.add(r2);
+  }
+  const n=Math.max(2,Math.round(len/2.8));
+  const postGeo=new THREE.BoxGeometry(0.09,0.85,0.09);
+  const pilGeo=new THREE.CylinderGeometry(0.14,0.16,7.2,10);
+  for(let i=0;i<=n;i++){
+    const z=-len/2+len*i/n;
+    for(const s of [-1,1]){
+      const post=new THREE.Mesh(postGeo,vermMat);
+      post.position.set(s*1.2,2.05,z); grp.add(post);
+      const pil=new THREE.Mesh(pilGeo,vermMat);
+      pil.position.set(s*1.15,-0.4,z); grp.add(pil);
+    }
+  }
+  for(const s of [-1,1]){
+    const slab=new THREE.Mesh(new THREE.BoxGeometry(1.95,0.09,len+1.2),roofMat);
+    slab.position.set(s*0.85,3.75,0);
+    slab.rotation.z=-s*0.42;
+    grp.add(slab);
+  }
+  const ridge=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.2,len+1.2),roofMat);
+  ridge.position.y=4.15; grp.add(ridge);
+  return grp;
+}
+const corrA=makeCorridor(54);
+corrA.rotation.y=Math.PI/2;
+corrA.position.set(-12.9,0,-18);
+scene.add(corrA);
+const corrB=makeCorridor(34);
+corrB.position.set(13,0,-2);
+scene.add(corrB);
+
+/* ============ 社殿 ============ */
+{
+  const s=new THREE.Group();
+  const base=new THREE.Mesh(new THREE.BoxGeometry(15,1.4,11),stoneMat);
+  base.position.y=0.7; s.add(base);
+  for(let i=0;i<3;i++){
+    const st=new THREE.Mesh(new THREE.BoxGeometry(5,0.3,1.0),stoneMat);
+    st.position.set(0,0.15+i*0.3,6.0-i*0.8); s.add(st);
+  }
+  const wall=new THREE.Mesh(new THREE.BoxGeometry(10.5,3.4,7.5),wallMat);
+  wall.position.y=3.5; s.add(wall);
+  const colGeo=new THREE.CylinderGeometry(0.28,0.3,3.4,12);
+  for(let i=0;i<6;i++){
+    const c=new THREE.Mesh(colGeo,vermMat);
+    c.position.set(-4.5+i*1.8,3.5,3.6); s.add(c);
+  }
+  for(const sz of [-1,1]){
+    const slab=new THREE.Mesh(new THREE.BoxGeometry(13.2,0.18,6.4),roofMat);
+    slab.position.set(0,6.5,sz*2.45);
+    slab.rotation.x=sz*0.455;
+    s.add(slab);
+  }
+  const ridge=new THREE.Mesh(new THREE.BoxGeometry(13.4,0.32,0.45),roofMat);
+  ridge.position.y=7.72; s.add(ridge);
+  const katuGeo=new THREE.CylinderGeometry(0.18,0.18,1.2,10);
+  for(let i=-1;i<=1;i++){
+    const k=new THREE.Mesh(katuGeo,blackMat);
+    k.rotation.x=Math.PI/2;
+    k.position.set(i*2.6,7.95,0);
+    s.add(k);
+  }
+  for(const ex of [-6.2,6.2]){
+    for(const r of [-0.55,0.55]){
+      const ch=new THREE.Mesh(new THREE.BoxGeometry(0.12,1.7,0.12),blackMat);
+      ch.position.set(ex,8.35,0); ch.rotation.z=r; s.add(ch);
+    }
+  }
+  for(let i=-1;i<=1;i++){
+    const w=new THREE.Mesh(new THREE.BoxGeometry(1.3,1.0,0.12),glowMat);
+    w.position.set(i*3.0,3.6,3.82); s.add(w);
+  }
+  s.position.set(0,0.4,-44);
+  scene.add(s);
+}
+
+/* ============ 灯籠 ============ */
+function makeLantern(scale){
+  const g=new THREE.Group();
+  const b=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.42,0.25,10),stoneMat); b.position.y=0.12; g.add(b);
+  const p=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.11,0.85,8),stoneMat); p.position.y=0.62; g.add(p);
+  const pl=new THREE.Mesh(new THREE.CylinderGeometry(0.26,0.3,0.12,10),stoneMat); pl.position.y=1.08; g.add(pl);
+  const box=new THREE.Mesh(new THREE.BoxGeometry(0.46,0.42,0.46),lanternMat); box.position.y=1.38; g.add(box);
+  const cap=new THREE.Mesh(new THREE.ConeGeometry(0.44,0.3,4),stoneMat); cap.position.y=1.72; cap.rotation.y=Math.PI/4; g.add(cap);
+  const jw=new THREE.Mesh(new THREE.SphereGeometry(0.08,8,8),stoneMat); jw.position.y=1.92; g.add(jw);
+  const sp=new THREE.Sprite(spriteMat); sp.position.y=1.38; sp.scale.set(2.4,2.4,1); g.add(sp);
+  g.scale.setScalar(scale);
+  return g;
+}
+const lanternSpots=[
+  [-24,-1.5,-29,1.25],[-12,-1.5,-29,1.25],[0,-1.5,-29,1.25],[12,-1.5,-29,1.25],[24,-1.5,-29,1.25],
+  [-3.5,0.45,-37.5,1.15],[3.5,0.45,-37.5,1.15],
+  [13,1.66,-8,1.0],[13,1.66,6,1.0]
+];
+for(const [x,y,z,sc] of lanternSpots){
+  const l=makeLantern(sc);
+  l.position.set(x,y,z);
+  scene.add(l);
+}
+
+/* ============ 灯り ============ */
+const pl1=new THREE.PointLight('#ff9540',0,80,2); pl1.position.set(0,5,24); scene.add(pl1);
+const pl2=new THREE.PointLight('#ff9540',0,70,2); pl2.position.set(13,4,-1); scene.add(pl2);
+const pl3=new THREE.PointLight('#ffb347',0,60,2); pl3.position.set(0,4,-36); scene.add(pl3);
+
+/* ============ 光 ============ */
+const hemi=new THREE.HemisphereLight('#e8a874','#4a3628',0.9);
+scene.add(hemi);
+const sunLight=new THREE.DirectionalLight('#ff9a55',2.6);
+scene.add(sunLight);
+const moonLight=new THREE.DirectionalLight('#9db4e0',0);
+moonLight.position.copy(moonDirV).multiplyScalar(400);
+scene.add(moonLight);
+
+/* ============ 水面（反射＋波） ============ */
+const waterShader={
+  uniforms:{
+    /* Reflector が代入する前提の 3 つ（未宣言だと例外になる） */
+    color:{value:null},
+    tDiffuse:{value:null},
+    textureMatrix:{value:new THREE.Matrix4()},
+    /* 自前 uniform */
+    uTime:{value:0},
+    uWaterColor:{value:new THREE.Color('#153845')},
+    uSunDir:{value:new THREE.Vector3(0,1,0)},
+    uSunColor:{value:new THREE.Color('#ffc27d')},
+    fogColorR:{value:new THREE.Color('#c97a4e')},
+    fogNearR:{value:140},
+    fogFarR:{value:640},
+    uOpacity:{value:0.9}
+  },
+  vertexShader:`
+    uniform mat4 textureMatrix;
+    uniform float uTime;
+    varying vec4 vUvR;
+    varying vec3 vWorld;
+    varying vec3 vNrm;
+    float waveH(vec2 p){
+      float t=uTime;
+      float h=0.0;
+      h+=sin(p.x*0.11+t*0.9)*0.085;
+      h+=sin(p.y*0.15-t*0.7)*0.065;
+      h+=sin((p.x+p.y)*0.07+t*0.55)*0.05;
+      h+=sin((p.x*0.6-p.y)*0.23+t*1.4)*0.025;
+      return h;
+    }
+    void main(){
+      vec4 w0=modelMatrix*vec4(position,1.0);
+      float h=waveH(w0.xz);
+      float e=0.9;
+      float hx=waveH(w0.xz+vec2(e,0.0));
+      float hz=waveH(w0.xz+vec2(0.0,e));
+      vNrm=normalize(vec3(-(hx-h)/e,1.0,-(hz-h)/e));
+      vec3 pos=position;
+      pos.z+=h;
+      vWorld=(modelMatrix*vec4(pos,1.0)).xyz;
+      vUvR=textureMatrix*vec4(position,1.0);
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(pos,1.0);
+    }`,
+  fragmentShader:`
+    uniform sampler2D tDiffuse;
+    uniform vec3 uWaterColor;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunColor;
+    uniform vec3 fogColorR;
+    uniform float fogNearR;
+    uniform float fogFarR;
+    uniform float uOpacity;
+    varying vec4 vUvR;
+    varying vec3 vWorld;
+    varying vec3 vNrm;
+    void main(){
+      vec3 N=normalize(vNrm);
+      vec3 V=normalize(cameraPosition-vWorld);
+      vec2 uv=vUvR.xy/max(vUvR.w,0.0001);
+      uv+=N.xz*0.09;
+      uv=clamp(uv,vec2(0.003),vec2(0.997));
+      vec3 refl=texture2D(tDiffuse,uv).rgb;
+      float fres=pow(1.0-max(dot(N,V),0.0),3.0);
+      float mixf=clamp(0.10+0.8*fres,0.0,0.92);
+      vec3 col=mix(uWaterColor,refl,mixf);
+      vec3 L=normalize(uSunDir);
+      vec3 R=reflect(-L,N);
+      float spec=pow(max(dot(R,V),0.0),120.0);
+      col+=uSunColor*spec;
+      float fd=length(cameraPosition-vWorld);
+      float ff=smoothstep(fogNearR,fogFarR,fd);
+      col=mix(col,fogColorR,ff);
+      gl_FragColor=vec4(col,uOpacity);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+};
+const waterGeo=new THREE.PlaneGeometry(1300,900,100,70);
+const water=new Reflector(waterGeo,{
+  clipBias:0.002,
+  textureWidth:1024,
+  textureHeight:1024,
+  color:0x889999,
+  shader:waterShader
+});
+water.rotation.x=-Math.PI/2;
+water.position.set(0,-2.35,-250);
+water.material.transparent=true;
+water.material.depthWrite=false;
+scene.add(water);
+/* Reflector は uniform をクローンして保持するので、必ず material 側を参照更新する */
+const WU=water.material.uniforms;
+
+/* ============ パレット ============ */
+const C={
+  topD:new THREE.Color('#31406f'), topN:new THREE.Color('#040819'),
+  horD:new THREE.Color('#f2914f'), horN:new THREE.Color('#182741'),
+  glowD:new THREE.Color('#ffb46e'),glowN:new THREE.Color('#243a63'),
+  fogD:new THREE.Color('#c97a4e'), fogN:new THREE.Color('#0b1526'),
+  watD:new THREE.Color('#153845'), watN:new THREE.Color('#06121c'),
+  hemiSD:new THREE.Color('#e8a874'),hemiSN:new THREE.Color('#2c3c60'),
+  hemiGD:new THREE.Color('#4a3628'),hemiGN:new THREE.Color('#0b0f16'),
+  specD:new THREE.Color('#ffc27d'), specN:new THREE.Color('#8fa8d8')
+};
+
+/* ============ 周期（40秒） ============ */
+const WATER_LOW=-2.35;
+function dayAt(t){
+  let d=ss(3,25,t);
+  if(t>33) d=1-0.62*ss(33,40,t);
+  if(t<2.5) d=Math.max(d,0.38*(1-ss(0,2.5,t)));
+  return d;
+}
+function tideAt(t){
+  return WATER_LOW*(1-ss(11,25,t))+WATER_LOW*ss(36,40,t);
+}
+
+/* ============ カメラパス ============ */
+const KEYS=[
+  [0.0,[ 3.2,0.5,44.0],[0,15.0,28]],
+  [8.0,[ 1.8,1.0,38.0],[0,15.5,28]],
+  [11.0,[6.5,1.8,33.0],[0,13.0,28]],
+  [15.0,[10.5,2.6,19.0],[0,11.0,28]],
+  [19.0,[8.0,2.3, 2.0],[0, 9.5,28]],
+  [24.0,[6.0,2.2,-9.0],[0, 9.0,28]],
+  [30.0,[3.2,2.6,12.0],[0, 8.5,28]],
+  [35.5,[0.0,3.4,57.0],[0, 7.0,28]],
+  [40.0,[0.0,3.4,57.0],[0, 7.0,28]]
+];
+const _cp=new THREE.Vector3(), _ct=new THREE.Vector3();
+function sampleCam(t){
+  let i=0;
+  while(i<KEYS.length-2 && t>KEYS[i+1][0]) i++;
+  const k0=KEYS[i], k1=KEYS[i+1];
+  const u=clamp((t-k0[0])/(k1[0]-k0[0]),0,1);
+  const e=u*u*(3-2*u);
+  _cp.set(
+    k0[1][0]+(k1[1][0]-k0[1][0])*e,
+    k0[1][1]+(k1[1][1]-k0[1][1])*e,
+    k0[1][2]+(k1[1][2]-k0[1][2])*e);
+  _ct.set(
+    k0[2][0]+(k1[2][0]-k0[2][0])*e,
+    k0[2][1]+(k1[2][1]-k0[2][1])*e,
+    k0[2][2]+(k1[2][2]-k0[2][2])*e);
+}
+
+/* ============ 操作 ============ */
+let userYaw=0, userPitch=0, dragging=false, px=0, py=0, lastIntMs=-1e9;
+const dom=renderer.domElement;
+dom.addEventListener('pointerdown',e=>{
+  dragging=true; px=e.clientX; py=e.clientY; lastIntMs=performance.now();
+});
+window.addEventListener('pointermove',e=>{
+  if(!dragging) return;
+  const dx=e.clientX-px, dy=e.clientY-py;
+  px=e.clientX; py=e.clientY;
+  userYaw=clamp(userYaw-dx*0.0032,-2.6,2.6);
+  userPitch=clamp(userPitch-dy*0.0024,-0.5,0.5);
+  lastIntMs=performance.now();
+});
+window.addEventListener('pointerup',()=>{ dragging=false; lastIntMs=performance.now(); });
+window.addEventListener('pointercancel',()=>{ dragging=false; lastIntMs=performance.now(); });
+
+setTimeout(()=>{ document.getElementById('hint').style.opacity='0'; },9000);
+
+window.addEventListener('resize',()=>{
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+/* ============ ループ ============ */
+const clock=new THREE.Clock();
+const sunDirV=new THREE.Vector3();
+const dirV=new THREE.Vector3(), rightV=new THREE.Vector3(), upV=new THREE.Vector3(0,1,0);
+
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),0.05);
+  const el=clock.elapsedTime;
+  const t=el%40;
+
+  const d=dayAt(t);
+  const lf=ss(0.45,0.8,d);
+  const night=ss(0.5,0.85,d);
+
+  /* 潮 */
+  water.position.y=tideAt(t);
+
+  /* 空・光・霧 */
+  skyMat.uniforms.uTop.value.lerpColors(C.topD,C.topN,d);
+  skyMat.uniforms.uHorizon.value.lerpColors(C.horD,C.horN,d);
+  skyMat.uniforms.uGlow.value.lerpColors(C.glowD,C.glowN,d);
+  skyMat.uniforms.uGlowAmt.value=1.0-0.75*ss(0.3,0.8,d);
+  sunDirV.set(-0.35,0.14-0.2*ss(0,0.7,d),-1).normalize();
+  skyMat.uniforms.uSunDir.value.copy(sunDirV);
+  sunLight.position.copy(sunDirV).multiplyScalar(400);
+  sunLight.intensity=2.6*(1-ss(0.05,0.55,d));
+  moonLight.intensity=0.75*ss(0.5,0.85,d);
+  hemi.color.lerpColors(C.hemiSD,C.hemiSN,d);
+  hemi.groundColor.lerpColors(C.hemiGD,C.hemiGN,d);
+  hemi.intensity=0.9-0.55*d;
+  scene.fog.color.lerpColors(C.fogD,C.fogN,d);
+
+  /* 星・月 */
+  starMat.opacity=0.9*night;
+  moonMat.opacity=ss(0.5,0.8,d);
+  moonGlowMat.opacity=0.5*ss(0.5,0.8,d);
+
+  /* 灯籠・灯り */
+  lanternMat.emissiveIntensity=3.2*lf;
+  glowMat.emissiveIntensity=2.6*lf;
+  spriteMat.opacity=0.85*lf;
+  pl1.intensity=120*lf;
+  pl2.intensity=80*lf;
+  pl3.intensity=60*lf;
+
+  /* 水面（クローンされた material.uniforms を更新する） */
+  WU.uTime.value=el;
+  WU.uWaterColor.value.lerpColors(C.watD,C.watN,d);
+  WU.uSunDir.value.copy(sunDirV).lerp(moonDirV,d).normalize();
+  WU.uSunColor.value.lerpColors(C.specD,C.specN,d).multiplyScalar(1.2-0.7*d);
+  WU.fogColorR.value.copy(scene.fog.color);
+
+  /* カメラ */
+  sampleCam(t);
+  _cp.x+=Math.sin(el*0.55)*0.07;
+  _cp.y+=Math.sin(el*0.8+1.7)*0.05;
+  if(!dragging && performance.now()-lastIntMs>5000){
+    const k=Math.exp(-dt*1.8);
+    userYaw*=k; userPitch*=k;
+  }
+  dirV.subVectors(_ct,_cp);
+  if(userYaw!==0) dirV.applyAxisAngle(upV,userYaw);
+  rightV.crossVectors(dirV,upV).normalize();
+  if(userPitch!==0) dirV.applyAxisAngle(rightV,userPitch);
+  camera.position.copy(_cp);
+  camera.lookAt(_cp.x+dirV.x,_cp.y+dirV.y,_cp.z+dirV.z);
+
+  renderer.render(scene,camera);
+});
+</script>
+</body>
+</html>
